@@ -1,0 +1,15 @@
+*.pyc 
+__pycache__/ 
+*.pyo 
+*.pyd 
+.Python 
+env/ 
+venv/ 
+.venv/ 
+*.log 
+*.key 
+work_progress.json 
+app_config.json 
+cafe_posting_log_*.txt 
+dist/ 
+build/ 
