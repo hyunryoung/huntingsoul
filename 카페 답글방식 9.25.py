@@ -7,13 +7,13 @@
 - 라이선스 인증 시스템
 - 자동 업데이트 기능
 
-Version: 1.0.1
+Version: 1.0.2
 Author: MTEworld
 Last Updated: 2025-09-25
 """
 
 # 🔢 버전 정보
-__version__ = "1.0.1"
+__version__ = "1.0.2"
 __build_date__ = "2025-09-25"
 __author__ = "MTEworld"
 
@@ -8758,9 +8758,10 @@ def main():
         return
     
     print("=" * 60)
-    print(f"🤖 네이버 카페 포스팅 자동화 프로그램 v{__version__}")
+    print(f"🤖 네이버 카페 포스팅 자동화 프로그램 v{__version__} 🆕")
     print(f"📅 빌드 날짜: {__build_date__}")
     print(f"👨‍💻 개발자: {__author__}")
+    print(f"🔄 업데이트: 자동 업데이트 기능 테스트 버전")
     print("=" * 60)
     print("⚠️  중요 경고:")
     print("   • 이 프로그램은 교육 목적으로만 사용하세요")
