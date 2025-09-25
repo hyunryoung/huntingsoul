@@ -7,13 +7,13 @@
 - 라이선스 인증 시스템
 - 자동 업데이트 기능
 
-Version: 1.0.2
+Version: 1.0.3
 Author: MTEworld
 Last Updated: 2025-09-25
 """
 
 # 🔢 버전 정보
-__version__ = "1.0.2"
+__version__ = "1.0.3"
 __build_date__ = "2025-09-25"
 __author__ = "MTEworld"
 
@@ -466,7 +466,7 @@ class Updater(QObject):
             return False
     
     def create_safe_update_script(self, update_file, current_exe):
-        """안전한 업데이트 스크립트 생성"""
+        """개선된 안전한 업데이트 스크립트 생성 (성공 코드 기반)"""
         batch_file = os.path.join(tempfile.gettempdir(), 'safe_update.bat')
         
         batch_content = f'''@echo off
@@ -479,7 +479,12 @@ echo 📂 업데이트 파일: {update_file}
 echo 📂 대상 파일: {current_exe}
 echo.
 
-REM 프로세스 완전 종료 대기
+set "CURRENT_EXE={current_exe}"
+set "NEW_EXE={update_file}"
+set "BACKUP_EXE=%CURRENT_EXE%.backup"
+set "TEMP_EXE=%CURRENT_EXE%.temp"
+
+REM 프로세스 완전 종료 대기 (더 긴 시간)
 echo ⏳ 기존 프로세스 종료 대기 중...
 for %%F in ("{current_exe}") do set "EXE_NAME=%%~nxF"
 set /a "WAIT_COUNT=0"
@@ -487,11 +492,11 @@ set /a "WAIT_COUNT=0"
 tasklist /FI "IMAGENAME eq %EXE_NAME%" 2>NUL | find /I /N "%EXE_NAME%">NUL
 if "%ERRORLEVEL%"=="0" (
     set /a "WAIT_COUNT+=1"
-    if %WAIT_COUNT% gtr 20 (
+    if %WAIT_COUNT% gtr 30 (
         echo ⚠️  프로세스가 완전히 종료되지 않았지만 계속 진행합니다...
         goto CONTINUE_UPDATE
     )
-    echo 대기 중... (%WAIT_COUNT%/20^)
+    echo 대기 중... (%WAIT_COUNT%/30^)
     timeout /t 2 /nobreak > nul
     goto WAIT_LOOP
 )
@@ -499,38 +504,65 @@ if "%ERRORLEVEL%"=="0" (
 :CONTINUE_UPDATE
 echo ✅ 프로세스 종료 완료
 
-REM 임시 디렉토리 정리
+REM 임시 디렉토리 정리 (DLL 로딩 오류 방지)
 echo 🧹 임시 파일 정리 중...
 for /d %%d in ("%TEMP%\\_MEI*") do (
+    echo 정리 중: %%d
     rd /s /q "%%d" 2>nul
 )
 
-REM 백업 생성
+REM 파일 백업
 echo 💾 기존 파일 백업 중...
-set "BACKUP_FILE={current_exe}.backup"
-if exist "%BACKUP_FILE%" del /f /q "%BACKUP_FILE%"
-if exist "{current_exe}" copy /y "{current_exe}" "%BACKUP_FILE%" > nul
+if exist "%BACKUP_EXE%" del /f /q "%BACKUP_EXE%" 2>nul
+if exist "%CURRENT_EXE%" (
+    copy /y "%CURRENT_EXE%" "%BACKUP_EXE%" > nul
+    if %errorlevel% neq 0 (
+        echo ❌ 백업 실패
+        pause
+        exit /b 1
+    )
+)
 
-REM 파일 교체
+REM 안전한 파일 교체 (2단계 방식)
 echo 🔄 새 파일로 교체 중...
-move /y "{update_file}" "{current_exe}" > nul
+REM 1단계: 기존 파일을 임시 이름으로 변경
+if exist "%CURRENT_EXE%" (
+    move "%CURRENT_EXE%" "%TEMP_EXE%" > nul
+    if %errorlevel% neq 0 (
+        echo ❌ 기존 파일 이동 실패
+        pause
+        exit /b 1
+    )
+)
+
+REM 2단계: 새 파일을 원래 이름으로 복사
+copy /y "%NEW_EXE%" "%CURRENT_EXE%" > nul
 if %errorlevel% neq 0 (
     echo ❌ 파일 교체 실패 - 백업에서 복원 중...
-    if exist "%BACKUP_FILE%" copy /y "%BACKUP_FILE%" "{current_exe}" > nul
-    echo.
-    echo 업데이트에 실패했습니다. 백업 파일에서 복원되었습니다.
+    if exist "%BACKUP_EXE%" (
+        copy /y "%BACKUP_EXE%" "%CURRENT_EXE%" > nul
+    ) else if exist "%TEMP_EXE%" (
+        move "%TEMP_EXE%" "%CURRENT_EXE%" > nul
+    )
     pause
     exit /b 1
 )
 
+REM 임시 파일 삭제
+if exist "%TEMP_EXE%" del /f /q "%TEMP_EXE%" > nul
+
 echo ✅ 업데이트 완료!
 echo.
 echo 🚀 프로그램 재시작 중...
-timeout /t 3 /nobreak > nul
-start "" "{current_exe}"
-
-echo 🗑️ 임시 파일 정리 중...
 timeout /t 2 /nobreak > nul
+
+REM 새 프로그램 실행 (더 안전한 방식)
+cd /d "%~dp0"
+start "" /d "%~dp0" "%CURRENT_EXE%"
+
+echo 🗑️ 업데이트 파일 정리 중...
+timeout /t 2 /nobreak > nul
+del /f /q "%NEW_EXE%" > nul 2>&1
 del /f /q "%~f0" > nul 2>&1
 '''
         
@@ -539,8 +571,126 @@ del /f /q "%~f0" > nul 2>&1
         
         return batch_file
 
+    def download_and_install_update(self, download_url, version):
+        """성공 코드의 개선된 업데이트 다운로드 및 설치"""
+        try:
+            print(f"📥 업데이트 다운로드 중... v{version}")
+            
+            # 임시 폴더에 다운로드
+            temp_dir = tempfile.mkdtemp()
+            
+            # 파일 확장자에 따라 처리 방식 결정
+            if download_url.endswith('.exe'):
+                # EXE 파일 직접 다운로드
+                new_exe_path = os.path.join(temp_dir, "new_version.exe")
+                
+                print("📥 새 실행 파일 다운로드 중...")
+                with urllib.request.urlopen(download_url) as response:
+                    with open(new_exe_path, 'wb') as f:
+                        shutil.copyfileobj(response, f)
+                
+                # 다운로드 확인
+                if os.path.exists(new_exe_path):
+                    file_size = os.path.getsize(new_exe_path)
+                    print(f"✅ 다운로드 완료: {new_exe_path}")
+                    print(f"📊 파일 크기: {file_size:,} bytes ({file_size/1024/1024:.1f} MB)")
+                    
+                    # 파일이 너무 작으면 오류
+                    if file_size < 50 * 1024 * 1024:  # 50MB 미만이면 문제
+                        raise Exception(f"다운로드된 파일이 너무 작습니다: {file_size:,} bytes")
+                else:
+                    raise Exception("다운로드된 파일을 찾을 수 없습니다")
+                
+                # EXE 교체 스크립트 생성
+                updater_script = self.create_exe_update_script(new_exe_path)
+                
+            print("🔄 업데이트 적용 중...")
+            print("프로그램이 재시작됩니다...")
+            
+            # 배치 파일 실행 (성공한 버전 방식)
+            import subprocess
+            if updater_script.endswith('.bat'):
+                # 배치 파일 실행 (콘솔창에서 확인 가능)
+                subprocess.Popen(['cmd', '/c', updater_script], 
+                               creationflags=subprocess.CREATE_NEW_CONSOLE)
+                print("🔄 배치 파일 업데이트 실행됨 - 콘솔창에서 진행 상황 확인 가능")
+            
+            # 현재 프로그램 종료
+            sys.exit(0)
+            
+        except Exception as e:
+            print(f"❌ 업데이트 설치 실패: {str(e)}")
+            try:
+                QMessageBox.showerror("업데이트 오류", f"업데이트 설치에 실패했습니다:\n{str(e)}")
+            except:
+                pass
+
+    def create_exe_update_script(self, new_exe_path):
+        """개선된 배치 파일 방식 EXE 교체 스크립트 생성 (백업 실패 대응)"""
+        current_exe = sys.executable
+        batch_path = os.path.join(tempfile.gettempdir(), "update.bat")
+        
+        # 논콘솔 모드용 간단한 업데이트 스크립트 (백업 제거)
+        batch_content = f'''@echo off
+chcp 65001 > nul
+
+set "CURRENT_EXE={current_exe}"
+set "NEW_EXE={new_exe_path}"
+set "TEMP_EXE=%CURRENT_EXE%.temp"
+
+REM 프로세스 완전 종료 대기
+for %%F in ("{current_exe}") do set "EXE_NAME=%%~nxF"
+set /a "WAIT_COUNT=0"
+:WAIT_LOOP
+tasklist /FI "IMAGENAME eq %EXE_NAME%" 2>NUL | find /I /N "%EXE_NAME%">NUL
+if "%ERRORLEVEL%"=="0" (
+    set /a "WAIT_COUNT+=1"
+    if %WAIT_COUNT% gtr 20 (
+        goto CONTINUE_UPDATE
+    )
+    timeout /t 2 /nobreak > nul
+    goto WAIT_LOOP
+)
+
+:CONTINUE_UPDATE
+
+REM 임시 디렉토리 정리
+for /d %%d in ("%TEMP%\\_MEI*") do (
+    rd /s /q "%%d" 2>nul
+)
+
+REM 간단한 파일 교체 (백업 없이)
+if exist "%CURRENT_EXE%" (
+    move "%CURRENT_EXE%" "%TEMP_EXE%" > nul
+)
+
+copy /y "%NEW_EXE%" "%CURRENT_EXE%" > nul
+if %errorlevel% neq 0 (
+    if exist "%TEMP_EXE%" (
+        move "%TEMP_EXE%" "%CURRENT_EXE%" > nul
+    )
+    exit /b 1
+)
+
+REM 임시 파일 정리
+if exist "%TEMP_EXE%" del /f /q "%TEMP_EXE%" > nul
+
+REM 프로그램 재시작
+timeout /t 2 /nobreak > nul
+start "" "%CURRENT_EXE%"
+
+REM 정리
+del /f /q "%NEW_EXE%" > nul 2>&1
+del /f /q "%~f0" > nul 2>&1
+'''
+        
+        with open(batch_path, 'w', encoding='utf-8') as f:
+            f.write(batch_content)
+        
+        return batch_path
+
     def _show_update_dialog(self, release_info):
-        """업데이트 다이얼로그 표시"""
+        """업데이트 다이얼로그 표시 (진행률 창 포함)"""
         reply = QMessageBox.question(
             None,
             "업데이트 확인",
@@ -553,21 +703,112 @@ del /f /q "%~f0" > nul 2>&1
         )
         
         if reply == QMessageBox.Yes:
-            # 업데이트 파일 다운로드
-            update_file = self.download_update(release_info)
-            if update_file:
-                # 업데이트 설치
-                reply2 = QMessageBox.question(
-                    None,
-                    "업데이트 준비 완료",
-                    "업데이트가 다운로드되었습니다.\n"
-                    "프로그램을 종료하고 업데이트를 설치하시겠습니까?",
-                    QMessageBox.Yes | QMessageBox.No
-                )
+            # 성공 코드의 개선된 방식 사용
+            try:
+                # exe 파일 찾기
+                exe_asset = None
+                for asset in release_info['assets']:
+                    if asset['name'].endswith('.exe'):
+                        exe_asset = asset
+                        break
                 
-                if reply2 == QMessageBox.Yes:
-                    self.install_update(update_file)
-                    sys.exit(0)  # 프로그램 종료
+                if not exe_asset:
+                    QMessageBox.critical(None, "업데이트 오류", "업데이트 파일을 찾을 수 없습니다.")
+                    return
+                
+                # 진행률 창 표시
+                self.show_update_progress_dialog(exe_asset['browser_download_url'], release_info['tag_name'])
+                
+            except Exception as e:
+                QMessageBox.critical(None, "업데이트 오류", f"업데이트 처리 중 오류가 발생했습니다:\n{str(e)}")
+
+    def show_update_progress_dialog(self, download_url, version):
+        """업데이트 진행률 창 표시"""
+        from PySide6.QtWidgets import QDialog, QVBoxLayout, QLabel, QProgressBar, QPushButton
+        from PySide6.QtCore import QTimer, Qt
+        
+        # 진행률 창 생성
+        progress_dialog = QDialog()
+        progress_dialog.setWindowTitle("업데이트 진행 중...")
+        progress_dialog.setFixedSize(400, 150)
+        progress_dialog.setWindowFlags(Qt.WindowStaysOnTopHint | Qt.WindowCloseButtonHint)
+        
+        layout = QVBoxLayout(progress_dialog)
+        
+        # 상태 라벨
+        status_label = QLabel("🔄 업데이트를 준비하고 있습니다...")
+        layout.addWidget(status_label)
+        
+        # 진행률 바
+        progress_bar = QProgressBar()
+        progress_bar.setRange(0, 100)
+        progress_bar.setValue(0)
+        layout.addWidget(progress_bar)
+        
+        # 세부 정보 라벨
+        detail_label = QLabel("잠시만 기다려주세요...")
+        detail_label.setStyleSheet("color: #666; font-size: 11px;")
+        layout.addWidget(detail_label)
+        
+        # 창 표시
+        progress_dialog.show()
+        
+        # 업데이트 단계별 진행
+        def update_step(step, message, progress):
+            status_label.setText(message)
+            progress_bar.setValue(progress)
+            QApplication.processEvents()
+        
+        try:
+            # 1단계: 다운로드 시작
+            update_step(1, "📥 업데이트 파일 다운로드 중...", 20)
+            
+            # 임시 폴더에 다운로드
+            temp_dir = tempfile.mkdtemp()
+            new_exe_path = os.path.join(temp_dir, "new_version.exe")
+            
+            detail_label.setText(f"다운로드 위치: {temp_dir}")
+            
+            # 2단계: 파일 다운로드
+            update_step(2, "📥 파일 다운로드 중...", 40)
+            
+            with urllib.request.urlopen(download_url) as response:
+                with open(new_exe_path, 'wb') as f:
+                    shutil.copyfileobj(response, f)
+            
+            # 3단계: 다운로드 완료
+            update_step(3, "✅ 다운로드 완료!", 60)
+            time.sleep(0.5)
+            
+            # 4단계: 업데이트 스크립트 생성
+            update_step(4, "🔧 업데이트 스크립트 생성 중...", 80)
+            updater_script = self.create_exe_update_script(new_exe_path)
+            
+            # 5단계: 업데이트 실행
+            update_step(5, "🚀 업데이트 적용 중...", 100)
+            detail_label.setText("프로그램이 재시작됩니다...")
+            
+            # 잠시 대기 후 업데이트 실행
+            QTimer.singleShot(1000, lambda: self.execute_update_script(updater_script, progress_dialog))
+            
+        except Exception as e:
+            progress_dialog.close()
+            QMessageBox.critical(None, "업데이트 오류", f"업데이트 중 오류가 발생했습니다:\n{str(e)}")
+    
+    def execute_update_script(self, updater_script, progress_dialog):
+        """업데이트 스크립트 실행"""
+        try:
+            progress_dialog.close()
+            
+            # 배치 파일 실행 (논콘솔 모드)
+            subprocess.Popen(['cmd', '/c', updater_script], 
+                           creationflags=subprocess.CREATE_NO_WINDOW)  # 콘솔 창 숨김
+            
+            # 현재 프로그램 종료
+            sys.exit(0)
+            
+        except Exception as e:
+            QMessageBox.critical(None, "업데이트 오류", f"업데이트 실행 실패:\n{str(e)}")
 
     def perform_update(self):
         """업데이트 프로세스 실행 (수동 호출용)"""
@@ -8758,10 +8999,10 @@ def main():
         return
     
     print("=" * 60)
-    print(f"🤖 네이버 카페 포스팅 자동화 프로그램 v{__version__} 🆕")
+    print(f"🤖 네이버 카페 포스팅 자동화 프로그램 v{__version__}")
     print(f"📅 빌드 날짜: {__build_date__}")
     print(f"👨‍💻 개발자: {__author__}")
-    print(f"🔄 업데이트: 자동 업데이트 기능 테스트 버전")
+    print(f"🔄 업데이트: 백업 실패 문제 해결된 업데이트 시스템 v1.0.3")
     print("=" * 60)
     print("⚠️  중요 경고:")
     print("   • 이 프로그램은 교육 목적으로만 사용하세요")
