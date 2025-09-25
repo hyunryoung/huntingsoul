@@ -7,13 +7,13 @@
 - 라이선스 인증 시스템
 - 자동 업데이트 기능
 
-Version: 1.0.0
+Version: 1.0.1
 Author: MTEworld
 Last Updated: 2025-09-25
 """
 
 # 🔢 버전 정보
-__version__ = "1.0.0"
+__version__ = "1.0.1"
 __build_date__ = "2025-09-25"
 __author__ = "MTEworld"
 
@@ -111,10 +111,16 @@ def get_machine_id():
 def check_license():
     """라이선스 파일 검증"""
     try:
-        license_file = "license.key"
+        # exe 파일이 있는 실제 디렉토리에서 라이선스 파일 찾기
+        if hasattr(sys, '_MEIPASS'):
+            # PyInstaller로 빌드된 경우, 원본 exe 위치에서 찾기
+            exe_dir = os.path.dirname(sys.executable)
+            license_file = os.path.join(exe_dir, "license.key")
+        else:
+            # 개발 환경에서는 현재 디렉토리에서 찾기
+            license_file = "license.key"
         
         print(f"🔍 라이선스 파일 확인: {license_file}")
-        print(f"📂 현재 작업 디렉토리: {os.getcwd()}")
         print(f"📄 파일 존재 여부: {os.path.exists(license_file)}")
         
         if not os.path.exists(license_file):
